@@ -111,6 +111,7 @@ def test_predict_loads_model_and_saves_result(
         spatial_dims=3,
         device=device,
         single_crop=False,
+        timestep_callback=None,
     )
     deps.write.assert_called_once_with(deps.prediction, prediction_options["output"])
     assert prediction_options["output"].parent.is_dir()
@@ -141,6 +142,77 @@ def test_predict_forwards_axis_and_sampling_overrides(
     assert [kwargs[f"size_{axis}"] for axis in "ijk"] == [4, 5, 6]
     assert [kwargs[f"overlap_{axis}"] for axis in "ijk"] == [2, 3, 4]
     assert kwargs["single_crop"] is True
+
+
+def test_predict_writes_timesteps_for_a_diffusion_model(
+    app, prediction_dependencies, prediction_options, monkeypatch, tmp_path
+):
+    deps = prediction_dependencies
+    deps.model.out_channels = 2
+    deps.wrap.return_value.diffusion.num_timesteps = 10
+    writer = Mock(return_value=Mock())
+    monkeypatch.setattr(utils, "timestep_image_writer", writer)
+    prefix = tmp_path / "timesteps" / "frame"
+
+    app.predict(**prediction_options, output_timesteps=prefix)
+
+    writer.assert_called_once_with(prefix, ".tif", 10)
+    assert deps.generate.call_args.kwargs["timestep_callback"] is writer.return_value
+
+
+def test_predict_without_timesteps_leaves_the_callback_alone(
+    app, prediction_dependencies, prediction_options, monkeypatch
+):
+    deps = prediction_dependencies
+    deps.model.out_channels = 2
+    writer = Mock()
+    monkeypatch.setattr(utils, "timestep_image_writer", writer)
+
+    app.predict(**prediction_options)
+
+    writer.assert_not_called()
+
+
+def test_predict_rejects_timesteps_for_a_regression_model(
+    app, prediction_dependencies, prediction_options, tmp_path
+):
+    prediction_dependencies.model.out_channels = 1
+    with pytest.raises(AssertionError, match="Can only output timesteps"):
+        app.predict(**prediction_options, output_timesteps=tmp_path / "frame")
+    prediction_dependencies.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_generate_prediction_rejects_timesteps_across_multiple_tiles(
+    app, tile_options, dim
+):
+    image = torch.zeros((1,) + (7,) * dim)
+    model = Mock()
+    with pytest.raises(AssertionError, match="single prediction tile"):
+        app.generate_prediction(
+            input_image=image,
+            model=model,
+            spatial_dims=dim,
+            timestep_callback=Mock(),
+            **tile_options,
+        )
+    model.assert_not_called()
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_generate_prediction_allows_timesteps_for_a_single_tile(app, tile_options, dim):
+    image = torch.ones((1,) + (4,) * dim)
+    model = Mock(side_effect=lambda crop: crop)
+    callback = Mock()
+    result = app.generate_prediction(
+        input_image=image,
+        model=model,
+        spatial_dims=dim,
+        timestep_callback=callback,
+        **tile_options,
+    )
+    torch.testing.assert_close(result, image[0])
+    assert model.timestep_callback is callback
 
 
 def test_predict_accepts_2d_input(app, prediction_dependencies, prediction_options):

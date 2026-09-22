@@ -87,3 +87,50 @@ def test_prediction_model_propagates_eval_and_dtype_to_wrapped_model(diffusion_f
     assert model.training
     prediction.to(dtype=torch.float64)
     assert model.weight.dtype == torch.float64
+
+
+def test_forward_reports_each_timestep_and_returns_the_last_sample(diffusion_factory):
+    model = nn.Identity()
+    prediction = models.DiffusionPredictionModel(model)
+    inputs = torch.zeros(1, 1, 4, 4)
+    steps = [torch.full(inputs.shape, value) for value in (0.25, 0.5, 0.75)]
+    progressive = diffusion_factory.return_value.p_sample_loop_progressive
+    progressive.return_value = iter([dict(sample=step) for step in steps])
+    seen = []
+    prediction.timestep_callback = lambda index, samples: seen.append((index, samples))
+
+    result = prediction(inputs)
+
+    assert result is steps[-1]
+    assert [index for index, _ in seen] == [0, 1, 2]
+    assert [samples for _, samples in seen] == steps
+    diffusion_factory.return_value.p_sample_loop.assert_not_called()
+    args, kwargs = progressive.call_args
+    forward, noise_shape, noise = args
+    assert forward == model.forward
+    assert noise_shape == inputs.shape
+    assert noise.shape == inputs.shape
+    assert kwargs["model_kwargs"]["conditioned"] is inputs
+    assert kwargs["clip_denoised"] is True
+    assert kwargs["device"] == inputs.device
+
+
+def test_forward_without_callback_keeps_the_single_shot_sampler(diffusion_factory):
+    prediction = models.DiffusionPredictionModel(nn.Identity())
+    assert prediction.timestep_callback is None
+    prediction(torch.zeros(1, 1, 4, 4))
+    diffusion_factory.return_value.p_sample_loop.assert_called_once()
+    diffusion_factory.return_value.p_sample_loop_progressive.assert_not_called()
+
+
+def test_forward_returns_the_noise_when_no_timesteps_are_produced(diffusion_factory):
+    prediction = models.DiffusionPredictionModel(
+        nn.Identity(), timestep_callback=Mock()
+    )
+    inputs = torch.zeros(1, 1, 4, 4)
+    diffusion_factory.return_value.p_sample_loop_progressive.return_value = iter([])
+
+    result = prediction(inputs)
+
+    assert result.shape == inputs.shape
+    prediction.timestep_callback.assert_not_called()

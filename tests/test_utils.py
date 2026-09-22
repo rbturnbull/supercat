@@ -6,6 +6,7 @@ from supercat.utils import (
     distance_to_boundary,
     generate_intervals,
     generate_overlapping_intervals,
+    timestep_image_writer,
     write_image,
 )
 
@@ -178,3 +179,38 @@ def test_write_nrrd_registers_half_precision_type(tmp_path, monkeypatch):
     assert written["path"] == str(path)
     np.testing.assert_array_equal(written["data"], data.numpy())
     assert path.parent.is_dir()
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_write_image_reports_destination_only_when_verbose(tmp_path, capsys, verbose):
+    path = tmp_path / "prediction.pt"
+    write_image(torch.zeros(2, 2), path, verbose=verbose)
+    assert (str(path) in capsys.readouterr().out) is verbose
+
+
+@pytest.mark.parametrize(
+    "total_timesteps,expected", [(1, "frame0.pt"), (10, "frame0.pt"), (11, "frame00.pt"), (250, "frame000.pt")]
+)
+def test_timestep_image_writer_pads_numbers_to_the_timestep_count(
+    tmp_path, total_timesteps, expected
+):
+    writer = timestep_image_writer(tmp_path / "nested" / "frame", ".pt", total_timesteps)
+    writer(0, torch.zeros(1, 1, 2, 2))
+    assert (tmp_path / "nested" / expected).exists()
+
+
+def test_timestep_image_writer_saves_first_sample_of_each_timestep(tmp_path, capsys):
+    samples = torch.arange(2 * 2 * 3 * 4, dtype=torch.float32).reshape(2, 2, 3, 4) / 100.0
+    writer = timestep_image_writer(tmp_path / "frame", ".pt", 3)
+    for index in range(3):
+        writer(index, samples + index)
+
+    assert sorted(item.name for item in tmp_path.iterdir()) == [
+        "frame0.pt",
+        "frame1.pt",
+        "frame2.pt",
+    ]
+    for index in range(3):
+        written = torch.load(tmp_path / f"frame{index}.pt", weights_only=True)
+        torch.testing.assert_close(written, samples[0, 0] + index)
+    assert capsys.readouterr().out == ""

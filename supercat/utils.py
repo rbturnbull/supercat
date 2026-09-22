@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Callable
 import torch
 
 
@@ -169,7 +170,7 @@ def distance_to_boundary(size_i: int, size_j: int, size_k: int) -> torch.Tensor:
     return torch.minimum(torch.minimum(distance_x, distance_y), distance_z)
 
 
-def write_image(data: torch.Tensor, path: Path | str) -> None:
+def write_image(data: torch.Tensor, path: Path | str, verbose: bool = True) -> None:
     """
     Saves a 2D image or 3D volume data to the specified path in either .pt or image format.
 
@@ -177,6 +178,7 @@ def write_image(data: torch.Tensor, path: Path | str) -> None:
         data (torch.Tensor): The 3D tensor data to be saved.
         path (Path | str): The destination file path where the data will be saved. If the suffix is
             '.pt', the data will be saved as a PyTorch tensor. Otherwise, it will be saved as an image file.
+        verbose (bool): If True, prints the destination path.
 
     Returns:
         None
@@ -187,7 +189,8 @@ def write_image(data: torch.Tensor, path: Path | str) -> None:
           be saved using `io.imsave` from skimage.io after converting the tensor to a NumPy array.
     """
     path = Path(path)
-    print(f"Writing to {path}")
+    if verbose:
+        print(f"Writing to {path}")
     path.parent.mkdir(exist_ok=True, parents=True)
     suffix = path.suffix.lower()
     match suffix:
@@ -247,3 +250,30 @@ def write_image(data: torch.Tensor, path: Path | str) -> None:
                 from skimage import io
 
                 io.imsave(path, data)
+
+
+def timestep_image_writer(
+    prefix: Path | str, suffix: str, total_timesteps: int
+) -> Callable[[int, torch.Tensor], None]:
+    """
+    Builds a callback which saves one image per timestep of the reverse diffusion process.
+
+    Args:
+        prefix (Path | str): The prefix for the saved paths. The zero padded timestep number
+            and `suffix` are appended to it, so 'dir/frame' gives 'dir/frame000.tif' onwards.
+        suffix (str): The file extension to use for each image, including the leading dot.
+        total_timesteps (int): The total number of timesteps, used to set the zero padding width.
+
+    Returns:
+        Callable[[int, torch.Tensor], None]: A function taking the index of a timestep and the
+            batch of samples at that timestep.
+    """
+    prefix = Path(prefix)
+    prefix.parent.mkdir(exist_ok=True, parents=True)
+    digits = len(str(max(total_timesteps - 1, 0)))
+
+    def write_timestep(index: int, samples: torch.Tensor) -> None:
+        path = prefix.parent / f"{prefix.name}{index:0{digits}d}{suffix}"
+        write_image(samples[0, 0].detach().to("cpu"), path, verbose=False)
+
+    return write_timestep
