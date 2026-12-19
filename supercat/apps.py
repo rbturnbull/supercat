@@ -103,6 +103,12 @@ class Supercat(WiDiTApp):
             "the zero padded timestep number and the suffix of the output path are appended to it. "
             "Requires a diffusion model and a single prediction tile",
         ),
+        output_timestep_estimates: Path = cluey.Option(
+            None,
+            help="Path prefix for saving the model's estimate of the final image (x0) at every timestep "
+            "of the reverse diffusion process, named as for --output-timesteps. "
+            "Requires a diffusion model and a single prediction tile",
+        ),
         **kwargs,
     ):
         """Generate and save a super-resolution prediction for an input image."""
@@ -158,12 +164,17 @@ class Supercat(WiDiTApp):
             torch.manual_seed(seed)
 
         assert (
-            output_timesteps is None or diffusion
-        ), "Can only output timesteps for a diffusion model"
+            output_timesteps is None and output_timestep_estimates is None
+        ) or diffusion, "Can only output timesteps for a diffusion model"
         timestep_callback = None
         if output_timesteps is not None:
             timestep_callback = timestep_image_writer(
                 output_timesteps, output_path.suffix, model.diffusion.num_timesteps
+            )
+        estimate_callback = None
+        if output_timestep_estimates is not None:
+            estimate_callback = timestep_image_writer(
+                output_timestep_estimates, output_path.suffix, model.diffusion.num_timesteps
             )
 
         model.to(device=device)
@@ -182,6 +193,7 @@ class Supercat(WiDiTApp):
             device=device,
             single_crop=single_crop,
             timestep_callback=timestep_callback,
+            estimate_callback=estimate_callback,
         )
         write_image(prediction, output_path)
 
@@ -199,6 +211,7 @@ class Supercat(WiDiTApp):
         device: str,
         single_crop: bool,
         timestep_callback: Callable[[int, "torch.Tensor"], None] | None = None,
+        estimate_callback: Callable[[int, "torch.Tensor"], None] | None = None,
     ) -> "torch.Tensor":
         import torch
         import math
@@ -240,11 +253,14 @@ class Supercat(WiDiTApp):
                 intervals_k = [intervals_k[len(intervals_k) // 2]]
 
         total_tiles = len(intervals_i) * len(intervals_j) * len(intervals_k)
-        if timestep_callback is not None:
+        if timestep_callback is not None or estimate_callback is not None:
             assert (
                 total_tiles == 1
             ), f"Can only output timesteps for a single prediction tile, got {total_tiles}; use --single-crop or a tile size covering the whole image"
-            model.timestep_callback = timestep_callback
+            if timestep_callback is not None:
+                model.timestep_callback = timestep_callback
+            if estimate_callback is not None:
+                model.estimate_callback = estimate_callback
 
         progress_context = Progress() if total_tiles else nullcontext()
 

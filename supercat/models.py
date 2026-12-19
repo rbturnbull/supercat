@@ -28,6 +28,7 @@ class DiffusionPredictionModel(nn.Module):
         num_sampling_steps: int = 250,
         timestep_callback: Callable[[int, torch.Tensor], None] | None = None,
         flip_average: FlipAverage | str = FlipAverage.NONE,
+        estimate_callback: Callable[[int, torch.Tensor], None] | None = None,
     ):
         """
         Args:
@@ -37,11 +38,14 @@ class DiffusionPredictionModel(nn.Module):
                 of each timestep of the reverse diffusion process.
             flip_average: Flip averaging of the model's prediction at every sampling step
                 (WiDiT models only). See ``FlipAverage``.
+            estimate_callback: Optional function called with the index and the model's estimate
+                of the final image (x0) at each timestep of the reverse diffusion process.
         """
         super().__init__()
         self.diffusion_model = diffusion_model
         self.diffusion = create_diffusion(str(num_sampling_steps))
         self.timestep_callback = timestep_callback
+        self.estimate_callback = estimate_callback
         try:
             self.flip_average = FlipAverage(flip_average)
         except ValueError as error:
@@ -60,10 +64,11 @@ class DiffusionPredictionModel(nn.Module):
         if self.flip_average != FlipAverage.NONE:
             # Passed to the model at every step of the reverse diffusion process.
             model_kwargs["flip_average"] = self.flip_average.value
+        progressive = self.timestep_callback is not None or self.estimate_callback is not None
         sampler = (
-            self.diffusion.p_sample_loop
-            if self.timestep_callback is None
-            else self.diffusion.p_sample_loop_progressive
+            self.diffusion.p_sample_loop_progressive
+            if progressive
+            else self.diffusion.p_sample_loop
         )
         samples = sampler(
             self.diffusion_model.forward,
@@ -74,13 +79,17 @@ class DiffusionPredictionModel(nn.Module):
             progress=True,
             device=device,
         )
-        if self.timestep_callback is None:
+        if not progressive:
             return samples
 
-        # The progressive sampler yields each timestep of the reverse diffusion process
+        # The progressive sampler yields each timestep of the reverse diffusion process,
+        # with the sample and the model's estimate of the final image ("pred_xstart").
         timesteps = samples
         samples = z
         for index, output in enumerate(timesteps):
             samples = output["sample"]
-            self.timestep_callback(index, samples)
+            if self.timestep_callback is not None:
+                self.timestep_callback(index, samples)
+            if self.estimate_callback is not None:
+                self.estimate_callback(index, output["pred_xstart"])
         return samples

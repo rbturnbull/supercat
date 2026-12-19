@@ -112,6 +112,7 @@ def test_predict_loads_model_and_saves_result(
         device=device,
         single_crop=False,
         timestep_callback=None,
+        estimate_callback=None,
     )
     deps.write.assert_called_once_with(deps.prediction, prediction_options["output"])
     assert prediction_options["output"].parent.is_dir()
@@ -482,3 +483,55 @@ def test_porosity_distribution_forwards_flip_average(app, prediction_dependencie
         **prediction_options, count=1, seed=1, num_sampling_steps=20, flip_average=models.FlipAverage.RANDOM
     )
     deps.wrap.assert_called_once_with(deps.model, 20, flip_average=models.FlipAverage.RANDOM)
+
+
+def test_predict_writes_timestep_estimates_for_a_diffusion_model(
+    app, prediction_dependencies, prediction_options, monkeypatch, tmp_path
+):
+    deps = prediction_dependencies
+    deps.model.out_channels = 2
+    deps.wrap.return_value.diffusion.num_timesteps = 10
+    writers = [Mock(), Mock()]
+    writer = Mock(side_effect=writers)
+    monkeypatch.setattr(utils, "timestep_image_writer", writer)
+    samples, estimates = tmp_path / "samples" / "frame", tmp_path / "estimates" / "frame"
+
+    app.predict(**prediction_options, output_timesteps=samples, output_timestep_estimates=estimates)
+
+    assert writer.call_args_list == [call(samples, ".tif", 10), call(estimates, ".tif", 10)]
+    kwargs = deps.generate.call_args.kwargs
+    assert kwargs["timestep_callback"] is writers[0]
+    assert kwargs["estimate_callback"] is writers[1]
+
+
+def test_predict_rejects_timestep_estimates_for_a_regression_model(
+    app, prediction_dependencies, prediction_options, tmp_path
+):
+    prediction_dependencies.model.out_channels = 1
+    with pytest.raises(AssertionError, match="Can only output timesteps"):
+        app.predict(**prediction_options, output_timestep_estimates=tmp_path / "frame")
+    prediction_dependencies.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_generate_prediction_rejects_estimates_across_multiple_tiles(app, tile_options, dim):
+    with pytest.raises(AssertionError, match="single prediction tile"):
+        app.generate_prediction(
+            input_image=torch.zeros((1,) + (7,) * dim),
+            model=Mock(),
+            spatial_dims=dim,
+            estimate_callback=Mock(),
+            **tile_options,
+        )
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_generate_prediction_sets_only_the_estimate_callback(app, tile_options, dim):
+    image = torch.ones((1,) + (4,) * dim)
+    model = Mock(side_effect=lambda crop: crop, timestep_callback=None)
+    callback = Mock()
+    app.generate_prediction(
+        input_image=image, model=model, spatial_dims=dim, estimate_callback=callback, **tile_options
+    )
+    assert model.estimate_callback is callback
+    assert model.timestep_callback is None

@@ -137,6 +137,39 @@ def test_forward_returns_the_noise_when_no_timesteps_are_produced(diffusion_fact
     prediction.timestep_callback.assert_not_called()
 
 
+def test_forward_reports_each_estimate(diffusion_factory):
+    prediction = models.DiffusionPredictionModel(nn.Identity())
+    inputs = torch.zeros(1, 1, 4, 4)
+    steps = [torch.full(inputs.shape, value) for value in (0.25, 0.5)]
+    estimates = [torch.full(inputs.shape, value) for value in (0.9, 0.8)]
+    progressive = diffusion_factory.return_value.p_sample_loop_progressive
+    progressive.return_value = iter(
+        [dict(sample=step, pred_xstart=estimate) for step, estimate in zip(steps, estimates)]
+    )
+    seen = []
+    prediction.estimate_callback = lambda index, estimate: seen.append((index, estimate))
+
+    result = prediction(inputs)
+
+    assert result is steps[-1]
+    assert seen == [(0, estimates[0]), (1, estimates[1])]
+    diffusion_factory.return_value.p_sample_loop.assert_not_called()
+
+
+def test_forward_reports_samples_and_estimates_together(diffusion_factory):
+    sample_callback, estimate_callback = Mock(), Mock()
+    prediction = models.DiffusionPredictionModel(
+        nn.Identity(), timestep_callback=sample_callback, estimate_callback=estimate_callback
+    )
+    step, estimate = torch.zeros(1, 1, 2, 2), torch.ones(1, 1, 2, 2)
+    diffusion_factory.return_value.p_sample_loop_progressive.return_value = iter(
+        [dict(sample=step, pred_xstart=estimate)]
+    )
+    prediction(torch.zeros(1, 1, 2, 2))
+    sample_callback.assert_called_once_with(0, step)
+    estimate_callback.assert_called_once_with(0, estimate)
+
+
 class _FlipModel(nn.Module):
     def forward(self, x, timestep=None, *, conditioned=None, flip_average=False, **kwargs):
         return x
