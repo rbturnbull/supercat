@@ -1,3 +1,5 @@
+import inspect
+from enum import Enum
 from typing import Callable
 
 import torch
@@ -6,12 +8,26 @@ import torch.nn as nn
 from widitapp.diffusion import create_diffusion
 
 
+class FlipAverage(str, Enum):
+    """WiDiT's ``flip_average`` at each sampling step, against the patch-grid checkerboard."""
+
+    NONE = "none"  # one forward pass per step
+    ALL = "all"  # average over every flip combination per step (4x in 2D, 8x in 3D), exact
+    RANDOM = "random"  # one random flip combination per step, no extra cost
+
+
+def supports_flip_average(model: nn.Module) -> bool:
+    """Whether the model's forward accepts ``flip_average`` (WiDiT does; U-Net does not)."""
+    return "flip_average" in inspect.signature(model.forward).parameters
+
+
 class DiffusionPredictionModel(nn.Module):
     def __init__(
         self,
         diffusion_model: nn.Module,
         num_sampling_steps: int = 250,
         timestep_callback: Callable[[int, torch.Tensor], None] | None = None,
+        flip_average: FlipAverage | str = FlipAverage.NONE,
     ):
         """
         Args:
@@ -19,17 +35,31 @@ class DiffusionPredictionModel(nn.Module):
             num_sampling_steps: Number of steps in the reverse diffusion process.
             timestep_callback: Optional function called with the index and the sample
                 of each timestep of the reverse diffusion process.
+            flip_average: Flip averaging of the model's prediction at every sampling step
+                (WiDiT models only). See ``FlipAverage``.
         """
         super().__init__()
         self.diffusion_model = diffusion_model
         self.diffusion = create_diffusion(str(num_sampling_steps))
         self.timestep_callback = timestep_callback
+        try:
+            self.flip_average = FlipAverage(flip_average)
+        except ValueError as error:
+            raise ValueError("flip_average must be 'none', 'all' or 'random'") from error
+        if self.flip_average != FlipAverage.NONE and not supports_flip_average(diffusion_model):
+            raise ValueError(
+                f"flip_average={self.flip_average.value!r} needs a model whose forward accepts "
+                f"flip_average, such as WiDiT; {type(diffusion_model).__name__} does not"
+            )
 
     def forward(self, x):
         device = x.device
         z = torch.randn(x.shape, device=device)
         conditioned = x
         model_kwargs = dict(conditioned=conditioned)
+        if self.flip_average != FlipAverage.NONE:
+            # Passed to the model at every step of the reverse diffusion process.
+            model_kwargs["flip_average"] = self.flip_average.value
         sampler = (
             self.diffusion.p_sample_loop
             if self.timestep_callback is None

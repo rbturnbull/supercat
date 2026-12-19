@@ -91,7 +91,7 @@ def test_predict_loads_model_and_saves_result(
     deps.load.assert_called_once_with(prediction_options["checkpoint"])
     selected_model = deps.wrap.return_value if diffusion else deps.model
     if diffusion:
-        deps.wrap.assert_called_once_with(deps.model, 250)
+        deps.wrap.assert_called_once_with(deps.model, 250, flip_average=models.FlipAverage.NONE)
         torch.manual_seed.assert_called_once_with(42)
     else:
         deps.wrap.assert_not_called()
@@ -136,7 +136,7 @@ def test_predict_forwards_axis_and_sampling_overrides(
         single_crop=True,
     )
     deps.read.assert_called_once_with(prediction_options["input"], size=(6, 5, 4))
-    deps.wrap.assert_called_once_with(deps.model, 10)
+    deps.wrap.assert_called_once_with(deps.model, 10, flip_average=models.FlipAverage.NONE)
     torch.manual_seed.assert_called_once_with(7)
     kwargs = deps.generate.call_args.kwargs
     assert [kwargs[f"size_{axis}"] for axis in "ijk"] == [4, 5, 6]
@@ -279,7 +279,7 @@ def test_porosity_distribution_writes_consecutive_seeds(
         == "seed,porosity\n10,0.1\n11,0.2\n12,0.3\n"
     )
     deps.read.assert_called_once_with(prediction_options["input"], size=(4, 4, 4))
-    deps.wrap.assert_called_once_with(deps.model, 20)
+    deps.wrap.assert_called_once_with(deps.model, 20, flip_average=models.FlipAverage.NONE)
     assert torch.manual_seed.call_args_list == [call(10), call(11), call(12)]
     assert deps.generate.call_count == deps.porosity.call_count == 3
     deps.porosity.assert_called_with(deps.prediction)
@@ -465,3 +465,20 @@ def test_porosity_distribution_forwards_axis_sizes(
     deps.read.assert_called_once_with(prediction_options["input"], size=(6, 5, 4))
     forwarded = deps.generate.call_args.kwargs
     assert [forwarded[f"size_{axis}"] for axis in "ijk"] == [4, 5, 6]
+
+
+@pytest.mark.parametrize("flip_average", list(models.FlipAverage))
+def test_predict_forwards_flip_average(app, prediction_dependencies, prediction_options, flip_average):
+    deps = prediction_dependencies
+    deps.model.out_channels = 2
+    app.predict(**prediction_options, num_sampling_steps=10, flip_average=flip_average)
+    deps.wrap.assert_called_once_with(deps.model, 10, flip_average=flip_average)
+
+
+def test_porosity_distribution_forwards_flip_average(app, prediction_dependencies, prediction_options):
+    deps = prediction_dependencies
+    deps.model.out_channels = 2
+    app.porosity_distribution(
+        **prediction_options, count=1, seed=1, num_sampling_steps=20, flip_average=models.FlipAverage.RANDOM
+    )
+    deps.wrap.assert_called_once_with(deps.model, 20, flip_average=models.FlipAverage.RANDOM)

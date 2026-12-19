@@ -1,3 +1,4 @@
+import inspect
 from unittest.mock import Mock
 
 import pytest
@@ -134,3 +135,44 @@ def test_forward_returns_the_noise_when_no_timesteps_are_produced(diffusion_fact
 
     assert result.shape == inputs.shape
     prediction.timestep_callback.assert_not_called()
+
+
+class _FlipModel(nn.Module):
+    def forward(self, x, timestep=None, *, conditioned=None, flip_average=False, **kwargs):
+        return x
+
+
+def test_forward_omits_flip_average_by_default(diffusion_factory):
+    prediction = models.DiffusionPredictionModel(_FlipModel())
+    prediction(torch.zeros(1, 1, 4, 4))
+    kwargs = diffusion_factory.return_value.p_sample_loop.call_args.kwargs
+    assert "flip_average" not in kwargs["model_kwargs"]
+
+
+@pytest.mark.parametrize("flip_average", ["all", "random", models.FlipAverage.ALL])
+def test_forward_passes_flip_average_at_every_step(diffusion_factory, flip_average):
+    prediction = models.DiffusionPredictionModel(_FlipModel(), flip_average=flip_average)
+    prediction(torch.zeros(1, 1, 4, 4))
+    kwargs = diffusion_factory.return_value.p_sample_loop.call_args.kwargs
+    assert kwargs["model_kwargs"]["flip_average"] == models.FlipAverage(flip_average).value
+
+
+def test_flip_average_rejects_unknown_values(diffusion_factory):
+    with pytest.raises(ValueError, match="flip_average must be"):
+        models.DiffusionPredictionModel(_FlipModel(), flip_average="sometimes")
+
+
+def test_flip_average_rejects_models_without_it(diffusion_factory):
+    with pytest.raises(ValueError, match="Identity does not"):
+        models.DiffusionPredictionModel(nn.Identity(), flip_average="all")
+    # The default works with any model.
+    models.DiffusionPredictionModel(nn.Identity())
+
+
+def test_supports_flip_average():
+    from widit import Unet, WiDiT
+
+    assert models.supports_flip_average(_FlipModel())
+    assert not models.supports_flip_average(nn.Identity())
+    assert "flip_average" in inspect.signature(WiDiT.forward).parameters
+    assert not models.supports_flip_average(Unet(spatial_dim=2, in_channels=1, filters=4, kernel_size=3, layers=2))

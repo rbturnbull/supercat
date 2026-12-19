@@ -19,7 +19,8 @@ classifiers = [
 
 [tool.poetry.dependencies]
 python = ">=3.10,<3.13"
-widitapp = ">=0.1.14"
+widitapp = {git = "https://github.com/rbturnbull/widitapp.git", branch = "main"}
+WiDiT = {git = "https://github.com/rbturnbull/WiDiT.git", branch = "checkerboard"}
 scikit-image = ">=0.25.2"
 hdf5storage = ">=0.2.1"
 plotly = ">=6.6.0"
