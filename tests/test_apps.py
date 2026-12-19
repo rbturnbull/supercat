@@ -349,16 +349,12 @@ def test_train_delegates_to_mocked_training_backend(app, monkeypatch, tmp_path):
         deeprock=tmp_path,
         scale=2,
         augment=True,
-        porosity_loss_weight=0.0,
-        porosity_temperature=0.05,
     )
     app.dataloaders.assert_called_once_with(
         dim=2,
         deeprock=tmp_path,
         scale=2,
         augment=True,
-        porosity_loss_weight=0.0,
-        porosity_temperature=0.05,
     )
     train.assert_called_once_with(
         model=model,

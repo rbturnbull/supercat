@@ -480,33 +480,6 @@ class PretrainMovieDataset(Dataset):
 
 class SupercatPretrainImage(WiDiTApp):
 
-    @cluey.method("super")
-    def loss(
-        self,
-        porosity_loss_weight: float = cluey.Option(
-            0.0,
-            help="Weight of the auxiliary porosity loss on relative porosity error; diffusion scales it by the clamped square-root SNR; zero preserves the parent objective",
-        ),
-        porosity_temperature: float = cluey.Option(
-            0.05, help="Sigmoid temperature for porosity; intensity units"
-        ),
-        **kwargs,
-    ):
-        """Add optional porosity loss to the inherited image criterion."""
-        from .training import add_porosity_loss
-
-        parent = super().loss(**kwargs)
-        return add_porosity_loss(parent, porosity_loss_weight, porosity_temperature)
-
-    @cluey.method("super")
-    def metrics(self, **kwargs):
-        """Report porosity loss alongside inherited validation metrics."""
-        from .metrics import PorosityLoss
-
-        metrics = super().metrics(**kwargs)
-        metrics["porosity_loss"] = PorosityLoss(hard_mask=True)
-        return metrics
-
     @method
     def datasets(
         self,
@@ -552,33 +525,6 @@ class SupercatPretrainImage(WiDiTApp):
 
 
 class SupercatPretrainMovie(WiDiTApp):
-
-    @cluey.method("super")
-    def loss(
-        self,
-        porosity_loss_weight: float = cluey.Option(
-            0.0,
-            help="Weight of the auxiliary porosity loss on relative porosity error; diffusion scales it by the clamped square-root SNR; zero preserves the parent objective",
-        ),
-        porosity_temperature: float = cluey.Option(
-            0.05, help="Sigmoid temperature for porosity; intensity units"
-        ),
-        **kwargs,
-    ):
-        """Add optional porosity loss to the inherited image criterion."""
-        from .training import add_porosity_loss
-
-        parent = super().loss(**kwargs)
-        return add_porosity_loss(parent, porosity_loss_weight, porosity_temperature)
-
-    @cluey.method("super")
-    def metrics(self, **kwargs):
-        """Report porosity loss alongside inherited validation metrics."""
-        from .metrics import PorosityLoss
-
-        metrics = super().metrics(**kwargs)
-        metrics["porosity_loss"] = PorosityLoss(hard_mask=True)
-        return metrics
 
     @method
     def datasets(

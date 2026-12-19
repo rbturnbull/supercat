@@ -13,24 +13,21 @@ jobs:
         python-version: ["3.11"]
     steps:
     - uses: actions/checkout@v7.0.1
-    - name: Install poetry
-      run: pipx install poetry
-    - name: Install dependencies for Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7.0.0
+    - name: Install uv and Python ${{ matrix.python-version }}
+      uses: astral-sh/setup-uv@v10
       with:
         python-version: ${{ matrix.python-version }}
-        cache: 'poetry'
+        enable-cache: true
     - run: |
-        poetry env use "${{ matrix.python-version }}"
-        poetry install
+        uv sync --locked
     - name: Docs
       run: |
-        poetry run sphinx-build -b html docs gh-pages
+        uv run --no-sync sphinx-build -b html docs gh-pages
     - name: Coverage
       run: |
-        poetry run coverage run -m pytest
-        echo "COVERAGE=$(poetry run coverage report --precision 2 | grep TOTAL | tr -s ' ' | cut -f 4 -d " ")" >> $GITHUB_ENV
-        poetry run coverage html --directory gh-pages/coverage
+        uv run --no-sync coverage run -m pytest
+        echo "COVERAGE=$(uv run --no-sync coverage report --precision 2 | grep TOTAL | tr -s ' ' | cut -f 4 -d " ")" >> $GITHUB_ENV
+        uv run --no-sync coverage html --directory gh-pages/coverage
         rm -f gh-pages/coverage/.gitignore
     - name: Deploy 🚀
       uses: JamesIves/github-pages-deploy-action@v4.8.0
