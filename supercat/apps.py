@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from rich.progress import Progress
 
 from .data import build_datasets3D, build_datasets2D
-from .models import FlipAverage
+from .models import FlipAverage, Sampler
 
 
 class Supercat(WiDiTApp):
@@ -67,6 +67,13 @@ class Supercat(WiDiTApp):
             help="Flip averaging of a WiDiT diffusion model at every sampling step, against the "
             "patch-grid checkerboard: 'all' averages over every flip (8x cost in 3D), "
             "'random' uses one random flip per step",
+        ),
+        sampler: Sampler = cluey.Option(
+            Sampler.DDPM,
+            help="Reverse process for diffusion sampling: 'ddpm' or 'ddim'",
+        ),
+        ddim_eta: float = cluey.Option(
+            0.0, help="DDIM noise level, from 0 (deterministic) to 1; used only with --sampler ddim"
         ),
         seed: int = cluey.Option(42, help="Random seed for diffusion sampling"),
         single_crop: bool = cluey.Option(False, help="Predict only the center tile"),
@@ -133,7 +140,9 @@ class Supercat(WiDiTApp):
 
         diffusion = model.out_channels == 2
         if diffusion:
-            model = DiffusionPredictionModel(model, num_sampling_steps, flip_average=flip_average)
+            model = DiffusionPredictionModel(
+                model, num_sampling_steps, flip_average=flip_average, sampler=sampler, ddim_eta=ddim_eta
+            )
             torch.manual_seed(seed)
 
         assert (
@@ -335,6 +344,13 @@ class Supercat(WiDiTApp):
             "patch-grid checkerboard: 'all' averages over every flip (8x cost in 3D), "
             "'random' uses one random flip per step",
         ),
+        sampler: Sampler = cluey.Option(
+            Sampler.DDPM,
+            help="Reverse process for diffusion sampling: 'ddpm' or 'ddim'",
+        ),
+        ddim_eta: float = cluey.Option(
+            0.0, help="DDIM noise level, from 0 (deterministic) to 1; used only with --sampler ddim"
+        ),
         seed: int = cluey.Option(
             42, help="Starting random seed for consecutive diffusion samples"
         ),
@@ -396,7 +412,9 @@ class Supercat(WiDiTApp):
             diffusion
         ), "Model must be a diffusion model with 2 output channels for porosity distribution tool"
         if diffusion:
-            model = DiffusionPredictionModel(model, num_sampling_steps, flip_average=flip_average)
+            model = DiffusionPredictionModel(
+                model, num_sampling_steps, flip_average=flip_average, sampler=sampler, ddim_eta=ddim_eta
+            )
 
         model.to(device=device)
         model.eval()

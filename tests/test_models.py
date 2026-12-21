@@ -209,3 +209,42 @@ def test_supports_flip_average():
     assert not models.supports_flip_average(nn.Identity())
     assert "flip_average" in inspect.signature(WiDiT.forward).parameters
     assert not models.supports_flip_average(Unet(spatial_dim=2, in_channels=1, filters=4, kernel_size=3, layers=2))
+
+
+@pytest.mark.parametrize("progressive", [False, True])
+@pytest.mark.parametrize("eta", [0.0, 1.0])
+def test_ddim_sampler_uses_ddim_loop_with_eta(diffusion_factory, progressive, eta):
+    shape = (1, 1, 4, 4)
+    samples = torch.full(shape, 0.25)
+    diffusion = diffusion_factory.return_value
+    if progressive:
+        diffusion.ddim_sample_loop_progressive.return_value = iter([{"sample": samples, "pred_xstart": samples}])
+    else:
+        diffusion.ddim_sample_loop.return_value = samples
+    callback = Mock() if progressive else None
+    prediction = models.DiffusionPredictionModel(
+        nn.Identity(), 10, sampler="ddim", ddim_eta=eta, timestep_callback=callback
+    )
+
+    result = prediction(torch.zeros(shape))
+
+    loop = diffusion.ddim_sample_loop_progressive if progressive else diffusion.ddim_sample_loop
+    loop.assert_called_once()
+    assert loop.call_args.kwargs["eta"] == eta
+    diffusion.p_sample_loop.assert_not_called()
+    diffusion.p_sample_loop_progressive.assert_not_called()
+    assert torch.equal(result, samples)
+
+
+def test_ddpm_sampler_passes_no_eta(diffusion_factory):
+    diffusion = diffusion_factory.return_value
+    diffusion.p_sample_loop.return_value = torch.zeros(1, 1, 4, 4)
+    models.DiffusionPredictionModel(nn.Identity(), ddim_eta=0.7)(torch.zeros(1, 1, 4, 4))
+    assert "eta" not in diffusion.p_sample_loop.call_args.kwargs
+    diffusion.ddim_sample_loop.assert_not_called()
+
+
+@pytest.mark.parametrize("kwargs", [dict(sampler="euler"), dict(ddim_eta=-0.1), dict(ddim_eta=1.5)])
+def test_invalid_sampler_options_raise(diffusion_factory, kwargs):
+    with pytest.raises(ValueError):
+        models.DiffusionPredictionModel(nn.Identity(), **kwargs)
