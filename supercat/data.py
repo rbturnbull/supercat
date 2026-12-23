@@ -388,3 +388,116 @@ def build_datasets2D(deeprock: Path, scale: int = 4, train_augment: bool = True)
         deeprock=deeprock, scale=scale, partition="valid", augment=False
     )
     return training_dataset, validation_dataset
+
+
+
+DEFAULT_CROP = {2: 480, 3: 96}
+
+
+def read_pairs_csv(path: Path) -> list[dict]:
+    """Rows of a CSV with columns ``input``, ``target`` and optionally ``partition``. Relative paths
+    are taken relative to the CSV."""
+    import csv
+
+    path = Path(path)
+    with open(path, newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows:
+        if not row.get("input") or not row.get("target"):
+            raise ValueError(f"Every row of {path} needs an 'input' and a 'target'")
+        for key in ("input", "target"):
+            row[key] = path.parent / row[key]
+        row["partition"] = (row.get("partition") or "train").strip()
+    return rows
+
+
+class PairedVolumeDataset(Dataset):
+    """Random crops of paired input and target volumes held in ``.npy`` files.
+
+    Each input must already be on the grid of its target (e.g. interpolated) and both scaled to
+    [-1, 1]; values outside are clipped. 3D crops are cubes; 2D crops are squares from slices across
+    the first axis. With ``fixed`` the crop of each index is the same every epoch, as for validation.
+    """
+
+    def __init__(
+        self,
+        pairs: list[tuple[Path, Path]],
+        dim: int = 3,
+        crop: int = 0,
+        length: int = 1000,
+        augment: bool = False,
+        fixed: bool = False,
+        seed: int = 0,
+    ):
+        if not pairs:
+            raise ValueError("No volume pairs given")
+        self.dim = int(dim)
+        self.crop = int(crop) or DEFAULT_CROP[self.dim]
+        self.length = int(length)
+        self.augment = augment
+        self.fixed = fixed
+        self.seed = seed
+
+        self.pairs = []
+        extent = self.crop if self.dim == 3 else 1
+        for input_path, target_path in pairs:
+            x = np.load(input_path, mmap_mode="r")
+            y = np.load(target_path, mmap_mode="r")
+            if x.shape != y.shape or x.ndim != 3:
+                raise ValueError(
+                    f"{input_path} {x.shape} and {target_path} {y.shape} must be equal 3D shapes"
+                )
+            if x.shape[0] < extent or min(x.shape[1:]) < self.crop:
+                raise ValueError(f"A crop of {self.crop} does not fit in {input_path} {x.shape}")
+            self.pairs.append((x, y))
+
+    def __len__(self) -> int:
+        return self.length
+
+    @staticmethod
+    def _tensor(array: np.ndarray) -> torch.Tensor:
+        clipped = np.clip(np.asarray(array, dtype=np.float32), -1.0, 1.0)
+        return torch.from_numpy(clipped[None].copy())
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        rng = np.random.default_rng(self.seed + idx) if self.fixed else np.random.default_rng()
+        x, y = self.pairs[rng.integers(len(self.pairs))]
+        extent = self.crop if self.dim == 3 else 1
+        i = rng.integers(0, x.shape[0] - extent + 1)
+        j = rng.integers(0, x.shape[1] - self.crop + 1)
+        k = rng.integers(0, x.shape[2] - self.crop + 1)
+        first = slice(i, i + self.crop) if self.dim == 3 else i
+        window = (first, slice(j, j + self.crop), slice(k, k + self.crop))
+        x_t, y_t = self._tensor(x[window]), self._tensor(y[window])
+
+        if self.augment:
+            transforms = TRANSFORMATIONS_3D if self.dim == 3 else TRANSFORMATIONS_2D
+            transformation = transforms[rng.integers(len(transforms))]
+            x_t, y_t = transformation(x_t), transformation(y_t)
+
+        return x_t, y_t
+
+
+def build_datasets_pairs(
+    pairs: Path,
+    dim: int = 3,
+    crop: int = 0,
+    samples_per_epoch: int = 1000,
+    validation_samples: int = 64,
+    train_augment: bool = True,
+):
+    """Training and validation datasets from the ``train`` and ``valid`` rows of a pairs CSV."""
+    rows = read_pairs_csv(pairs)
+    by_partition = {
+        name: [(row["input"], row["target"]) for row in rows if row["partition"] == name]
+        for name in ("train", "valid")
+    }
+    training_dataset = PairedVolumeDataset(
+        by_partition["train"], dim=dim, crop=crop, length=samples_per_epoch, augment=train_augment
+    )
+    validation_dataset = None
+    if by_partition["valid"]:
+        validation_dataset = PairedVolumeDataset(
+            by_partition["valid"], dim=dim, crop=crop, length=validation_samples, fixed=True
+        )
+    return training_dataset, validation_dataset

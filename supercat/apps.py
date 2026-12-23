@@ -6,7 +6,7 @@ from cluey import main, method, tool
 from contextlib import nullcontext
 from rich.progress import Progress
 
-from .data import build_datasets3D, build_datasets2D
+from .data import build_datasets3D, build_datasets2D, build_datasets_pairs
 from .models import FlipAverage, Sampler
 
 
@@ -23,9 +23,29 @@ class Supercat(WiDiTApp):
         augment: bool = cluey.Option(
             True, help="Apply data augmentation to the training images"
         ),
+        pairs: Path = cluey.Option(
+            None,
+            help="CSV of paired volumes to train on instead of --deeprock, with columns 'input', "
+            "'target' and optionally 'partition' (train or valid): .npy volumes on the same grid, "
+            "scaled to [-1, 1]",
+        ),
+        crop: int = cluey.Option(
+            0, help="Crop size for --pairs (0: 480 in 2D, 96 in 3D); 2D crops are slices across the first axis"
+        ),
+        samples_per_epoch: int = cluey.Option(
+            1000, help="Random crops per training epoch for --pairs"
+        ),
         **kwargs,
     ) -> tuple:
         """Build training and validation datasets for 2D or 3D super-resolution."""
+        if pairs is not None:
+            return build_datasets_pairs(
+                pairs=pairs,
+                dim=dim,
+                crop=crop,
+                samples_per_epoch=samples_per_epoch,
+                train_augment=augment,
+            )
         build_function = build_datasets2D if dim == 2 else build_datasets3D
         return build_function(deeprock=deeprock, scale=scale, train_augment=augment)
 
@@ -275,10 +295,12 @@ class Supercat(WiDiTApp):
                             cropped = cropped.to(device=device)
 
                             result = model(cropped)
-                            prediction[spatial_ranges] += (
+                            # prediction keeps the channel axis, so skip it when indexing the tile
+                            output_ranges = (slice(None), *spatial_ranges)
+                            prediction[output_ranges] += (
                                 result[0, 0].to("cpu") * weight
                             )
-                            summed_weights[spatial_ranges] += weight
+                            summed_weights[output_ranges] += weight
 
                             if task_id is not None:
                                 progress_bar.advance(task_id)

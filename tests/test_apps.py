@@ -70,6 +70,21 @@ def test_datasets_selects_builder(app, monkeypatch, tmp_path, dim, augment):
     builders[5 - dim].assert_not_called()
 
 
+def test_datasets_uses_pairs_csv_when_given(app, monkeypatch, tmp_path):
+    builder = Mock(return_value=(object(), object()))
+    monkeypatch.setattr(apps, "build_datasets_pairs", builder)
+    monkeypatch.setattr(apps, "build_datasets3D", Mock())
+    csv_path = tmp_path / "pairs.csv"
+    result = app.datasets(
+        dim=2, pairs=csv_path, crop=240, samples_per_epoch=10, augment=False
+    )
+    assert result is builder.return_value
+    builder.assert_called_once_with(
+        pairs=csv_path, dim=2, crop=240, samples_per_epoch=10, train_augment=False
+    )
+    apps.build_datasets3D.assert_not_called()
+
+
 def test_datasets_resolves_option_defaults(app, monkeypatch, tmp_path):
     builder = Mock()
     monkeypatch.setattr(apps, "build_datasets3D", builder)
@@ -324,6 +339,9 @@ def test_porosity_distribution_rejects_regression_model(
     assert not prediction_options["output"].exists()
 
 
+PAIRS_DEFAULTS = dict(pairs=None, crop=0, samples_per_epoch=1000)
+
+
 def test_train_delegates_to_mocked_training_backend(app, monkeypatch, tmp_path):
     model = Mock()
     training_loader, validation_loader = object(), object()
@@ -349,12 +367,14 @@ def test_train_delegates_to_mocked_training_backend(app, monkeypatch, tmp_path):
         deeprock=tmp_path,
         scale=2,
         augment=True,
+        **PAIRS_DEFAULTS,
     )
     app.dataloaders.assert_called_once_with(
         dim=2,
         deeprock=tmp_path,
         scale=2,
         augment=True,
+        **PAIRS_DEFAULTS,
     )
     train.assert_called_once_with(
         model=model,
@@ -413,11 +433,6 @@ def test_generate_prediction_skips_nan_tiles(app, tile_options, dim):
     model.assert_not_called()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RuntimeError,
-    reason="Output tile slices include the channel axis (apps.py generate_prediction)",
-)
 @pytest.mark.parametrize("dim", [2, 3])
 def test_generate_prediction_multiple_tiles_preserves_identity(app, tile_options, dim):
     image = torch.arange(7**dim, dtype=torch.float32).reshape((1,) + (7,) * dim)
@@ -544,3 +559,24 @@ def test_sampler_options_are_forwarded(app, prediction_dependencies, prediction_
     deps.wrap.assert_called_once_with(
         deps.model, 25, flip_average=models.FlipAverage.NONE, sampler=models.Sampler.DDIM, ddim_eta=0.5
     )
+
+
+@pytest.mark.parametrize("dim", [2, 3])
+def test_generate_prediction_multiple_tiles_blends_overlaps(app, tile_options, dim):
+    """With several overlapping tiles, each voxel is the weighted mean of the tiles covering it."""
+    image = torch.zeros((1,) + (7,) * dim)
+    calls = []
+
+    def model(crop):
+        calls.append(crop.shape)
+        return torch.full_like(crop, float(len(calls)))
+
+    result = app.generate_prediction(input_image=image, model=model, spatial_dims=dim, **tile_options)
+    assert result.shape == (7,) * dim
+    assert len(calls) == 2**dim
+    assert all(shape == (1, 1) + (4,) * dim for shape in calls)
+    # every voxel lies between the smallest and largest tile values, and no voxel is left empty
+    assert not torch.isnan(result).any()
+    assert result.min() >= 1 and result.max() <= len(calls)
+    # the corner voxel is covered only by the first tile
+    assert result[(0,) * dim] == 1
