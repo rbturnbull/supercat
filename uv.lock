@@ -4249,8 +4249,8 @@ wheels = [
 
 [[package]]
 name = "widit"
-version = "0.2.0"
-source = { git = "https://github.com/rbturnbull/WiDiT.git?branch=checkerboard#7235393534650367346ee9ac9cebbdc59f3c4f99" }
+version = "0.2.1"
+source = { git = "https://github.com/rbturnbull/WiDiT.git?branch=checkerboard#43fc72304ceb311e8d44a4bde293d766b54f71fb" }
 dependencies = [
     { name = "torch", version = "2.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
