@@ -390,6 +390,8 @@ def test_train_delegates_to_mocked_training_backend(app, monkeypatch, tmp_path):
         wandb_project="Supercat",
         loss_fn=ANY,
         metrics=ANY,
+        resume=False,
+        checkpoint_every=0,
     )
 
 
