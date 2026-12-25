@@ -4258,8 +4258,8 @@ dependencies = [
 
 [[package]]
 name = "widitapp"
-version = "0.1.15"
-source = { git = "https://github.com/rbturnbull/widitapp.git?branch=main#3c6893d878ecca2420de0b205e4989da8f19952e" }
+version = "0.2.0"
+source = { git = "https://github.com/rbturnbull/widitapp.git?branch=main#e726cafe66e4144e6de77196b05add94b13af94d" }
 dependencies = [
     { name = "accelerate" },
     { name = "cluey" },
