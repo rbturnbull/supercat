@@ -4249,8 +4249,8 @@ wheels = [
 
 [[package]]
 name = "widit"
-version = "0.2.2"
-source = { git = "https://github.com/rbturnbull/WiDiT.git?branch=checkerboard#8949a3f6da48ec068c240e4c7310fc331364629e" }
+version = "0.2.3"
+source = { git = "https://github.com/rbturnbull/WiDiT.git?branch=checkerboard#08379dc72e4bf5b930fc329d25f8de9da4e2ddc2" }
 dependencies = [
     { name = "torch", version = "2.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
@@ -4258,8 +4258,8 @@ dependencies = [
 
 [[package]]
 name = "widitapp"
-version = "0.2.1"
-source = { git = "https://github.com/rbturnbull/widitapp.git?branch=main#84e6eaaac13a1121c126d9fd2f6252114a15bb62" }
+version = "0.2.2"
+source = { git = "https://github.com/rbturnbull/widitapp.git?branch=main#499af728f116c12f165344bbd23ee5b9e25c88c2" }
 dependencies = [
     { name = "accelerate" },
     { name = "cluey" },
